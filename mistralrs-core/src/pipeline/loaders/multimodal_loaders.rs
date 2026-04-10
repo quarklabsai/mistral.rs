@@ -56,6 +56,9 @@ use crate::vision_models::llava_next::Model as LLaVANext;
 use crate::vision_models::llava_next_inputs_processor::{self, LLaVANextProcessor};
 use crate::vision_models::mistral3::{Mistral3Config, Mistral3Model, Mistral3Processor};
 use crate::vision_models::mllama::{MLlamaConfig, MLlamaModel, MLlamaProcessor};
+use crate::vision_models::paddleocr_vl::{
+    Config as PaddleOCRVLConfig, PaddleOCRVLModel, PaddleOCRVLProcessor,
+};
 use crate::vision_models::phi3::{Config as Phi3Config, Model as Phi3, PHI3V_CLIP_CONFIG};
 use crate::vision_models::phi3_inputs_processor::Phi3Processor;
 use crate::vision_models::phi4::{Phi4MMConfig, Phi4MMModel, PHI4_MM_VISION_CFG};
@@ -192,6 +195,8 @@ pub enum MultimodalLoaderType {
     VLlama,
     #[serde(rename = "qwen2vl")]
     Qwen2VL,
+    #[serde(rename = "paddleocr_vl")]
+    PaddleOCRVL,
     #[serde(rename = "idefics3")]
     Idefics3,
     #[serde(rename = "minicpmo")]
@@ -232,6 +237,7 @@ impl MultimodalLoaderType {
             "LlavaForConditionalGeneration" => Ok(Self::LLaVA),
             "MllamaForConditionalGeneration" => Ok(Self::VLlama),
             "Qwen2VLForConditionalGeneration" => Ok(Self::Qwen2VL),
+            "PaddleOCRVLForConditionalGeneration" => Ok(Self::PaddleOCRVL),
             "Idefics3ForConditionalGeneration" => Ok(Self::Idefics3),
             "MiniCPMO" => Ok(Self::MiniCpmO),
             "Phi4MMForCausalLM" => Ok(Self::Phi4MM),
@@ -264,6 +270,7 @@ impl FromStr for MultimodalLoaderType {
             "llava" => Ok(Self::LLaVA),
             "vllama" => Ok(Self::VLlama),
             "qwen2vl" => Ok(Self::Qwen2VL),
+            "paddleocr_vl" => Ok(Self::PaddleOCRVL),
             "idefics3" => Ok(Self::Idefics3),
             "minicpmo" => Ok(Self::MiniCpmO),
             "phi4mm" => Ok(Self::Phi4MM),
@@ -278,7 +285,7 @@ impl FromStr for MultimodalLoaderType {
             "qwen3_5" => Ok(Self::Qwen3_5),
             "qwen3_5moe" => Ok(Self::Qwen3_5Moe),
             "voxtral" => Ok(Self::Voxtral),
-            a => Err(format!("Unknown architecture `{a}`. Possible architectures: `phi3v`, `idefics2`, `llava_next`, `llava`, `vllama`, `qwen2vl`, `idefics3`, `minicpmo`, `phi4mm`, `qwen2_5vl`, `gemma3`, `mistral3`, `llama4`, `gemma3n`, `gemma4`, `qwen3vl`, `qwen3vlmoe`, `qwen3_5`, `qwen3_5moe`, `voxtral`.")),
+            a => Err(format!("Unknown architecture `{a}`. Possible architectures: `phi3v`, `idefics2`, `llava_next`, `llava`, `vllama`, `qwen2vl`, `paddleocr_vl`, `idefics3`, `minicpmo`, `phi4mm`, `qwen2_5vl`, `gemma3`, `mistral3`, `llama4`, `gemma3n`, `gemma4`, `qwen3vl`, `qwen3vlmoe`, `qwen3_5`, `qwen3_5moe`, `voxtral`.")),
         }
     }
 }
@@ -292,6 +299,7 @@ impl std::fmt::Display for MultimodalLoaderType {
             MultimodalLoaderType::LLaVA => "llava",
             MultimodalLoaderType::VLlama => "vllama",
             MultimodalLoaderType::Qwen2VL => "qwen2vl",
+            MultimodalLoaderType::PaddleOCRVL => "paddleocr_vl",
             MultimodalLoaderType::Idefics3 => "idefics3",
             MultimodalLoaderType::MiniCpmO => "minicpmo",
             MultimodalLoaderType::Phi4MM => "phi4mm",
@@ -318,6 +326,62 @@ struct AutoMultimodalLoaderConfig {
     /// Voxtral params.json uses a `multimodal` key instead of `architectures`.
     #[serde(default)]
     multimodal: Option<serde_json::Value>,
+}
+
+fn paddleocr_vl_to_qwen2vl_value(config: &str) -> Result<serde_json::Value> {
+    let mut value: serde_json::Value = serde_json::from_str(config)?;
+    let root = value
+        .as_object_mut()
+        .ok_or_else(|| anyhow::anyhow!("Expected PaddleOCR-VL config object"))?;
+    root.insert(
+        "architectures".to_string(),
+        serde_json::json!(["Qwen2VLForConditionalGeneration"]),
+    );
+    root.insert(
+        "use_sliding_window".to_string(),
+        serde_json::Value::Bool(false),
+    );
+
+    let vision = root
+        .get_mut("vision_config")
+        .and_then(|v| v.as_object_mut())
+        .ok_or_else(|| anyhow::anyhow!("Expected PaddleOCR-VL vision_config object"))?;
+
+    if let Some(depth) = vision.get("num_hidden_layers").cloned() {
+        vision.insert("depth".to_string(), depth);
+    }
+    if let Some(embed_dim) = vision.get("hidden_size").cloned() {
+        vision.insert("embed_dim".to_string(), embed_dim);
+    }
+    if let Some(num_heads) = vision.get("num_attention_heads").cloned() {
+        vision.insert("num_heads".to_string(), num_heads);
+    }
+    if let Some(in_channels) = vision.get("num_channels").cloned() {
+        vision.insert("in_channels".to_string(), in_channels);
+    }
+    if let (Some(hidden_size), Some(intermediate_size)) = (
+        vision.get("hidden_size").and_then(|v| v.as_f64()),
+        vision.get("intermediate_size").and_then(|v| v.as_f64()),
+    ) {
+        vision.insert(
+            "mlp_ratio".to_string(),
+            serde_json::Value::from(intermediate_size / hidden_size),
+        );
+    }
+
+    Ok(value)
+}
+
+fn paddleocr_vl_to_qwen2vl_config(config: &str) -> Result<Qwen2VLConfig> {
+    Ok(serde_json::from_value(paddleocr_vl_to_qwen2vl_value(
+        config,
+    )?)?)
+}
+
+fn paddleocr_vl_to_qwen2vl_config_string(config: &str) -> Result<String> {
+    Ok(serde_json::to_string(&paddleocr_vl_to_qwen2vl_value(
+        config,
+    )?)?)
 }
 
 /// Automatically selects a MultimodalModelLoader implementation based on the JSON `architectures` field.
@@ -350,6 +414,7 @@ impl AutoMultimodalLoader {
             MultimodalLoaderType::LLaVA => Box::new(LLaVALoader),
             MultimodalLoaderType::VLlama => Box::new(VLlamaLoader),
             MultimodalLoaderType::Qwen2VL => Box::new(Qwen2VLLoader),
+            MultimodalLoaderType::PaddleOCRVL => Box::new(PaddleOCRVLLoader),
             MultimodalLoaderType::Idefics3 => Box::new(Idefics3Loader),
             MultimodalLoaderType::MiniCpmO => Box::new(MiniCpmOLoader),
             MultimodalLoaderType::Phi4MM => Box::new(Phi4MMLoader),
@@ -2117,6 +2182,7 @@ impl DeviceMappedModelLoader for VLlamaLoader {
 ///
 /// [`MultimodalLoader`]: https://docs.rs/mistralrs/latest/mistralrs/struct.MultimodalLoader.html
 pub struct Qwen2VLLoader;
+pub struct PaddleOCRVLLoader;
 
 pub struct Qwen2VLPrefixer;
 
@@ -2132,6 +2198,63 @@ impl MultimodalPromptPrefixer for Qwen2VLPrefixer {
             )
             .repeat(image_indexes.len())
         )
+    }
+}
+
+pub struct PaddleOCRVLPrefixer;
+
+impl MultimodalPromptPrefixer for PaddleOCRVLPrefixer {}
+
+impl MultimodalModelLoader for PaddleOCRVLLoader {
+    fn load(
+        &self,
+        config: &str,
+        vb: ShardedVarBuilder,
+        normal_loading_metadata: NormalLoadingMetadata,
+        attention_mechanism: AttentionImplementation,
+    ) -> Result<Box<dyn MultimodalModel + Send + Sync>> {
+        let cfg: PaddleOCRVLConfig = serde_json::from_str(config)?;
+        Ok(Box::new(PaddleOCRVLModel::new(
+            &cfg,
+            vb,
+            self.is_gptx(config),
+            normal_loading_metadata,
+            attention_mechanism,
+        )?))
+    }
+
+    fn is_gptx(&self, _config: &str) -> bool {
+        true
+    }
+
+    fn get_config_repr(&self, config: &str) -> Result<Box<dyn Debug>> {
+        let config: PaddleOCRVLConfig = serde_json::from_str(config)?;
+        Ok(Box::new(config))
+    }
+
+    fn get_processor(
+        &self,
+        _model_config: &str,
+        _processor_config: Option<ProcessorConfig>,
+        _preprocessor_config: PreProcessorConfig,
+        max_edge: Option<u32>,
+    ) -> Arc<dyn Processor + Send + Sync> {
+        Arc::new(PaddleOCRVLProcessor::new(max_edge))
+    }
+
+    fn supports_paged_attention(&self, _config: &str) -> bool {
+        false
+    }
+
+    fn prefixer(&self, _config: &str) -> Arc<dyn MultimodalPromptPrefixer> {
+        Arc::new(PaddleOCRVLPrefixer)
+    }
+
+    fn modalities(&self, _config: &str) -> Result<Modalities> {
+        Ok(Modalities {
+            input: vec![SupportedModality::Text, SupportedModality::Vision],
+            output: vec![SupportedModality::Text],
+        })
     }
 }
 
@@ -2182,6 +2305,16 @@ impl MultimodalModelLoader for Qwen2VLLoader {
     }
 }
 
+impl IsqModelLoader for PaddleOCRVLLoader {
+    fn isq_layer_regexes(&self, config: &str) -> Result<Vec<Regex>> {
+        Qwen2VLLoader.isq_layer_regexes(&paddleocr_vl_to_qwen2vl_config_string(config)?)
+    }
+
+    fn immediate_isq_predicates(&self, config: &str) -> Result<Vec<Regex>> {
+        Qwen2VLLoader.immediate_isq_predicates(&paddleocr_vl_to_qwen2vl_config_string(config)?)
+    }
+}
+
 impl IsqModelLoader for Qwen2VLLoader {
     fn isq_layer_regexes(&self, _config: &str) -> Result<Vec<Regex>> {
         Ok(vec![
@@ -2199,6 +2332,64 @@ impl IsqModelLoader for Qwen2VLLoader {
     }
     fn immediate_isq_predicates(&self, config: &str) -> Result<Vec<Regex>> {
         self.isq_layer_regexes(config)
+    }
+}
+
+impl DeviceMappedModelLoader for PaddleOCRVLLoader {
+    fn mapped_max_act_size_elems(
+        &self,
+        config: &str,
+        params: &AutoDeviceMapParams,
+    ) -> Result<usize> {
+        Qwen2VLLoader
+            .mapped_max_act_size_elems(&paddleocr_vl_to_qwen2vl_config_string(config)?, params)
+    }
+
+    fn non_mapped_max_act_size_elems(
+        &self,
+        config: &str,
+        params: &AutoDeviceMapParams,
+    ) -> Result<usize> {
+        Qwen2VLLoader
+            .non_mapped_max_act_size_elems(&paddleocr_vl_to_qwen2vl_config_string(config)?, params)
+    }
+
+    fn non_mapped_size_in_bytes(
+        &self,
+        config: &str,
+        dtype: DType,
+        weight_pack_factor: usize,
+        matformer_config: Option<&MatformerSliceConfig>,
+    ) -> Result<usize> {
+        Qwen2VLLoader.non_mapped_size_in_bytes(
+            &paddleocr_vl_to_qwen2vl_config_string(config)?,
+            dtype,
+            weight_pack_factor,
+            matformer_config,
+        )
+    }
+
+    fn layer_sizes_in_bytes(
+        &self,
+        config: &str,
+        dtype: DType,
+        weight_pack_factor: usize,
+        matformer_config: Option<&MatformerSliceConfig>,
+    ) -> Result<Vec<usize>> {
+        Qwen2VLLoader.layer_sizes_in_bytes(
+            &paddleocr_vl_to_qwen2vl_config_string(config)?,
+            dtype,
+            weight_pack_factor,
+            matformer_config,
+        )
+    }
+
+    fn num_layers(&self, config: &str) -> Result<usize> {
+        Qwen2VLLoader.num_layers(&paddleocr_vl_to_qwen2vl_config_string(config)?)
+    }
+
+    fn model_config(&self, config: &str) -> Result<Box<dyn ModelConfigLike>> {
+        Qwen2VLLoader.model_config(&paddleocr_vl_to_qwen2vl_config_string(config)?)
     }
 }
 

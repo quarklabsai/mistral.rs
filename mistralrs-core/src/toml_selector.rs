@@ -940,7 +940,7 @@ fn loader_from_selected(
             from_uqff,
             max_edge,
             calibration_file,
-            max_seq_len: _,
+            max_seq_len,
             max_batch_size: _,
             max_num_images: _,
             max_image_length: _,
@@ -958,6 +958,7 @@ fn loader_from_selected(
                         .collect::<Vec<_>>()
                 }),
                 max_edge,
+                max_seq_len: Some(max_seq_len),
                 calibration_file,
                 imatrix,
                 hf_cache_path,

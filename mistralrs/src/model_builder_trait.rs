@@ -603,6 +603,7 @@ pub async fn build_multimodal_pipeline(
         write_uqff: builder.write_uqff.clone(),
         from_uqff: builder.from_uqff.clone(),
         max_edge: builder.max_edge,
+        max_seq_len: builder.max_seq_len,
         calibration_file: builder.calibration_file.clone(),
         imatrix: builder.imatrix.clone(),
         hf_cache_path: builder.hf_cache_path.clone(),
@@ -624,6 +625,21 @@ pub async fn build_multimodal_pipeline(
 
     let device = resolve_device(builder.force_cpu, None)?;
     let isq_type = resolve_isq_type(builder.isq.as_ref(), &device)?;
+    let default_device_map_setting = DeviceMapSetting::Auto(AutoDeviceMapParams::Multimodal {
+        max_seq_len: builder
+            .max_seq_len
+            .unwrap_or(AutoDeviceMapParams::DEFAULT_MAX_SEQ_LEN),
+        max_batch_size: AutoDeviceMapParams::DEFAULT_MAX_BATCH_SIZE,
+        max_num_images: AutoDeviceMapParams::DEFAULT_MAX_NUM_IMAGES,
+        max_image_shape: (
+            AutoDeviceMapParams::DEFAULT_MAX_IMAGE_LENGTH,
+            AutoDeviceMapParams::DEFAULT_MAX_IMAGE_LENGTH,
+        ),
+    });
+    let device_map_setting = builder
+        .device_mapping
+        .clone()
+        .unwrap_or_else(|| default_device_map_setting.clone());
 
     let pipeline = loader.load_model_from_hf(
         builder.hf_revision.clone(),
@@ -631,12 +647,7 @@ pub async fn build_multimodal_pipeline(
         &builder.dtype,
         &device,
         !builder.with_logging,
-        builder
-            .device_mapping
-            .clone()
-            .unwrap_or(DeviceMapSetting::Auto(
-                AutoDeviceMapParams::default_multimodal(),
-            )),
+        device_map_setting.clone(),
         isq_type,
         builder.paged_attn_cfg,
     )?;
@@ -658,13 +669,6 @@ pub async fn build_multimodal_pipeline(
     );
 
     // Create loader config for unload/reload support
-    let device_map_setting = builder
-        .device_mapping
-        .clone()
-        .unwrap_or(DeviceMapSetting::Auto(
-            AutoDeviceMapParams::default_multimodal(),
-        ));
-
     // Convert from_uqff Vec<PathBuf> to semicolon-separated string if present
     let from_uqff_str = join_path_list(builder.from_uqff.as_deref(), UQFF_MULTI_FILE_DELIMITER);
 
@@ -680,7 +684,9 @@ pub async fn build_multimodal_pipeline(
             max_edge: builder.max_edge,
             calibration_file: builder.calibration_file.clone(),
             imatrix: builder.imatrix.clone(),
-            max_seq_len: AutoDeviceMapParams::DEFAULT_MAX_SEQ_LEN,
+            max_seq_len: builder
+                .max_seq_len
+                .unwrap_or(AutoDeviceMapParams::DEFAULT_MAX_SEQ_LEN),
             max_batch_size: AutoDeviceMapParams::DEFAULT_MAX_BATCH_SIZE,
             max_num_images: AutoDeviceMapParams::DEFAULT_MAX_NUM_IMAGES,
             max_image_length: AutoDeviceMapParams::DEFAULT_MAX_IMAGE_LENGTH,
@@ -1033,6 +1039,7 @@ pub async fn build_auto_pipeline(
         write_uqff: builder.write_uqff.clone(),
         from_uqff: builder.from_uqff.clone(),
         max_edge: builder.max_edge,
+        max_seq_len: None,
         calibration_file: builder.calibration_file.clone(),
         imatrix: builder.imatrix.clone(),
         hf_cache_path: builder.hf_cache_path.clone(),

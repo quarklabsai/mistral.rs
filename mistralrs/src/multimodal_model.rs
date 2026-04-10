@@ -29,6 +29,7 @@ pub struct MultimodalModelBuilder {
     pub(crate) tokenizer_json: Option<String>,
     pub(crate) device_mapping: Option<DeviceMapSetting>,
     pub(crate) max_edge: Option<u32>,
+    pub(crate) max_seq_len: Option<usize>,
     pub(crate) hf_cache_path: Option<PathBuf>,
     pub(crate) search_embedding_model: Option<SearchEmbeddingModel>,
     pub(crate) search_callback: Option<Arc<SearchCallback>>,
@@ -70,6 +71,7 @@ impl MultimodalModelBuilder {
             chat_template: None,
             tokenizer_json: None,
             max_edge: None,
+            max_seq_len: None,
             loader_type: None,
             dtype: ModelDType::Auto,
             force_cpu: false,
@@ -125,6 +127,15 @@ impl MultimodalModelBuilder {
     /// This is only supported on the Qwen2-VL and Idefics 2 models. Others handle this internally.
     pub fn with_max_edge(mut self, max_edge: u32) -> Self {
         self.max_edge = Some(max_edge);
+        self
+    }
+
+    /// Clamp the runtime maximum sequence length used for multimodal attention caches.
+    ///
+    /// This is useful for models that advertise extremely large context windows which would
+    /// otherwise force impractically large KV-cache allocations on smaller GPUs.
+    pub fn with_max_seq_len(mut self, max_seq_len: usize) -> Self {
+        self.max_seq_len = Some(max_seq_len);
         self
     }
 

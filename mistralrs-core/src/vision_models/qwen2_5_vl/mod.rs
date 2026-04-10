@@ -114,9 +114,9 @@ impl Qwen2_5VLModel {
             {
                 if let Some(attention_mask_indices) = attention_mask_indices {
                     input_ids = input_ids
-                        .i(i)?
+                        .i(0)?
                         .to_dtype(DType::F32)?
-                        .index_select(&attention_mask_indices.squeeze(0)?, 0)?
+                        .index_select(&attention_mask_indices.i(i)?, 0)?
                         .to_dtype(input_ids.dtype())?;
                 }
                 let image_nums = image_nums[i];

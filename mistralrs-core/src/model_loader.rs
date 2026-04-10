@@ -283,7 +283,7 @@ fn loader_from_model_selected(args: LoaderBuilder) -> anyhow::Result<Box<dyn Loa
             imatrix,
             calibration_file,
             max_edge,
-            max_seq_len: _,
+            max_seq_len,
             max_batch_size: _,
             max_num_images: _,
             max_image_length: _,
@@ -318,6 +318,7 @@ fn loader_from_model_selected(args: LoaderBuilder) -> anyhow::Result<Box<dyn Loa
                             .collect::<Vec<_>>()
                     }),
                     max_edge,
+                    max_seq_len: Some(max_seq_len),
                     calibration_file,
                     imatrix,
                     hf_cache_path: hf_cache_path.clone(),
@@ -359,7 +360,7 @@ fn loader_from_model_selected(args: LoaderBuilder) -> anyhow::Result<Box<dyn Loa
             from_uqff,
             max_edge,
             calibration_file,
-            max_seq_len: _,
+            max_seq_len,
             max_batch_size: _,
             max_num_images: _,
             max_image_length: _,
@@ -379,6 +380,7 @@ fn loader_from_model_selected(args: LoaderBuilder) -> anyhow::Result<Box<dyn Loa
                         .collect::<Vec<_>>()
                 }),
                 max_edge,
+                max_seq_len: Some(max_seq_len),
                 calibration_file,
                 imatrix,
                 hf_cache_path,

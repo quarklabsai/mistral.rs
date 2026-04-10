@@ -585,7 +585,14 @@ impl InputsProcessor for Qwen2VLImageProcessor {
             }
         }
 
-        let seqlens = input_seqs.iter().map(|seq| seq.len()).collect::<Vec<_>>();
+        let seqlens = if has_images {
+            input_ids_searching
+                .iter()
+                .map(|ids| ids.len())
+                .collect::<Vec<_>>()
+        } else {
+            input_seqs.iter().map(|seq| seq.len()).collect::<Vec<_>>()
+        };
 
         // Collect the complete rope grids from per-sequence cached values.
         // These cover ALL images/videos in the full sequence (including prefix-cached ones)

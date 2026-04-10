@@ -114,10 +114,27 @@ impl Qwen2VLModel {
             {
                 if let Some(attention_mask_indices) = attention_mask_indices {
                     input_ids = input_ids
-                        .i(i)?
+                        .i(0)?
                         .to_dtype(DType::F32)?
-                        .index_select(&attention_mask_indices.squeeze(0)?, 0)?
+                        .index_select(&attention_mask_indices.i(i)?, 0)?
                         .to_dtype(input_ids.dtype())?;
+                }
+                let search_tokens = if let Some(attention_mask_indices) = attention_mask_indices {
+                    attention_mask_indices
+                        .i(i)?
+                        .to_vec1::<i64>()?
+                        .into_iter()
+                        .filter_map(|idx| input_ids_searching[i].get(idx as usize).copied())
+                        .collect::<Vec<_>>()
+                } else {
+                    input_ids_searching[i].clone()
+                };
+                if search_tokens.len() != input_ids.dim(0)? {
+                    candle_core::bail!(
+                        "Filtered search token length {} does not match active input length {}",
+                        search_tokens.len(),
+                        input_ids.dim(0)?
+                    );
                 }
                 let image_nums = image_nums[i];
                 let vision_nums = video_nums[i];
@@ -128,10 +145,10 @@ impl Qwen2VLModel {
                 let mut st = 0;
                 let (mut remain_images, mut remain_videos) = (image_nums, vision_nums);
                 for _ in 0..(image_nums + vision_nums) {
-                    let ed_image = if input_ids_searching[i].contains(&self.image_token_id)
+                    let ed_image = if search_tokens.contains(&self.image_token_id)
                         && remain_images > 0
                     {
-                        input_ids_searching[i][st..]
+                        search_tokens[st..]
                             .iter()
                             .position(|&t| t == self.image_token_id)
                             .unwrap()
@@ -139,10 +156,10 @@ impl Qwen2VLModel {
                     } else {
                         input_ids.dim(0)? + 1
                     };
-                    let ed_video = if input_ids_searching[i].contains(&self.video_token_id)
+                    let ed_video = if search_tokens.contains(&self.video_token_id)
                         && remain_videos > 0
                     {
-                        input_ids_searching[i][st..]
+                        search_tokens[st..]
                             .iter()
                             .position(|&t| t == self.video_token_id)
                             .unwrap()
@@ -454,22 +471,17 @@ impl Qwen2VLModel {
         }
         let ropeidx_attn_mask = Tensor::stack(&ropeidx_attn_mask_bs, 0)?;
         let mut ropeidx_attn_mask_indices_bs = Vec::new();
-        for (len, offset) in seqlens.iter().zip(seqlen_offsets) {
+        for len in &seqlens {
             ropeidx_attn_mask_indices_bs.push(Tensor::from_vec(
-                (*offset as i64..(*len as i64 + *offset as i64)).collect(),
+                (0_i64..*len as i64).collect(),
                 (*len,),
                 input_ids.device(),
             )?);
         }
         let ropeidx_attn_mask_indices = Tensor::stack(&ropeidx_attn_mask_indices_bs, 0)?;
 
-        let ropeidx_input_ids = if !matches!(attention_mask, AttentionMask::None) {
-            input_ids
-        } else {
-            input_ids_full
-        };
         let (position_ids, mrope_position_deltas) = self.get_rope_index(
-            ropeidx_input_ids,
+            input_ids_full,
             rope_img_grid_thw.as_ref(),
             rope_vid_grid_thw.as_ref(),
             &AttentionMask::Custom(ropeidx_attn_mask.clone()),
@@ -480,7 +492,9 @@ impl Qwen2VLModel {
         )?;
 
         let position_ids = if !matches!(attention_mask, AttentionMask::None) {
-            position_ids
+            let full_len = position_ids.dim(2)?;
+            let trimmed_len = input_ids.dim(1)?;
+            position_ids.narrow(2, full_len - trimmed_len, trimmed_len)?
         } else {
             let mut position_ids = Tensor::new(
                 seqlen_offsets.iter().map(|x| *x as i64).collect::<Vec<_>>(),

@@ -5,8 +5,8 @@ use super::{
     CacheManager, CacheManagerMixin, EitherCache, ForwardInputsResult, Gemma3Loader,
     GeneralMetadata, IsqPipelineMixin, Loader, MetadataMixin, MiniCpmOLoader, ModelCategory,
     ModelKind, ModelPaths, MultimodalModel, MultimodalModelLoader, MultimodalPromptPrefixer,
-    Phi4MMLoader, PreProcessingMixin, Processor, Qwen2VLLoader, Qwen3VLLoader, Qwen3VLMoELoader,
-    Qwen3_5Loader, Qwen3_5MoeLoader, TokenSource, VLlama4Loader, VLlamaLoader,
+    PaddleOCRVLLoader, Phi4MMLoader, PreProcessingMixin, Processor, Qwen2VLLoader, Qwen3VLLoader,
+    Qwen3VLMoELoader, Qwen3_5Loader, Qwen3_5MoeLoader, TokenSource, VLlama4Loader, VLlamaLoader,
 };
 use super::{
     Gemma3nLoader, Gemma4Loader, Idefics2Loader, Idefics3Loader, LLaVALoader, LLaVANextLoader,
@@ -127,12 +127,82 @@ pub struct MultimodalSpecificConfig {
     pub write_uqff: Option<PathBuf>,
     pub from_uqff: Option<Vec<PathBuf>>,
     pub max_edge: Option<u32>,
+    pub max_seq_len: Option<usize>,
     pub imatrix: Option<PathBuf>,
     pub calibration_file: Option<PathBuf>,
     pub hf_cache_path: Option<PathBuf>,
     pub matformer_config_path: Option<PathBuf>,
     pub matformer_slice_name: Option<String>,
     pub organization: IsqOrganization,
+}
+
+fn clamp_runtime_max_seq_len(config: &str, max_seq_len: Option<usize>) -> Result<String> {
+    let Some(max_seq_len) = max_seq_len else {
+        return Ok(config.to_string());
+    };
+
+    let mut value: serde_json::Value = serde_json::from_str(config)?;
+    let mut changed = false;
+
+    if let Some(existing) = value
+        .get("max_position_embeddings")
+        .and_then(serde_json::Value::as_u64)
+    {
+        let clamped = existing.min(max_seq_len as u64);
+        if clamped != existing {
+            value["max_position_embeddings"] = serde_json::Value::from(clamped);
+            changed = true;
+        }
+    }
+
+    if let Some(existing) = value
+        .get("text_config")
+        .and_then(|text| text.get("max_position_embeddings"))
+        .and_then(serde_json::Value::as_u64)
+    {
+        let clamped = existing.min(max_seq_len as u64);
+        if clamped != existing {
+            value["text_config"]["max_position_embeddings"] = serde_json::Value::from(clamped);
+            changed = true;
+        }
+    }
+
+    if changed {
+        Ok(serde_json::to_string(&value)?)
+    } else {
+        Ok(config.to_string())
+    }
+}
+
+fn clamp_runtime_auto_device_map_params(
+    params: auto_device_map::AutoDeviceMapParams,
+    max_seq_len: Option<usize>,
+) -> auto_device_map::AutoDeviceMapParams {
+    let params = params.maybe_promote_to_multimodal();
+    let Some(max_seq_len) = max_seq_len else {
+        return params;
+    };
+
+    match params {
+        auto_device_map::AutoDeviceMapParams::Text {
+            max_seq_len: existing,
+            max_batch_size,
+        } => auto_device_map::AutoDeviceMapParams::Text {
+            max_seq_len: existing.min(max_seq_len),
+            max_batch_size,
+        },
+        auto_device_map::AutoDeviceMapParams::Multimodal {
+            max_seq_len: existing,
+            max_batch_size,
+            max_image_shape,
+            max_num_images,
+        } => auto_device_map::AutoDeviceMapParams::Multimodal {
+            max_seq_len: existing.min(max_seq_len),
+            max_batch_size,
+            max_image_shape,
+            max_num_images,
+        },
+    }
 }
 
 impl MultimodalLoaderBuilder {
@@ -176,6 +246,7 @@ impl MultimodalLoaderBuilder {
             Some(MultimodalLoaderType::LLaVA) => Box::new(LLaVALoader),
             Some(MultimodalLoaderType::VLlama) => Box::new(VLlamaLoader),
             Some(MultimodalLoaderType::Qwen2VL) => Box::new(Qwen2VLLoader),
+            Some(MultimodalLoaderType::PaddleOCRVL) => Box::new(PaddleOCRVLLoader),
             Some(MultimodalLoaderType::Idefics3) => Box::new(Idefics3Loader),
             Some(MultimodalLoaderType::MiniCpmO) => Box::new(MiniCpmOLoader),
             Some(MultimodalLoaderType::Phi4MM) => Box::new(Phi4MMLoader),
@@ -273,7 +344,8 @@ impl Loader for MultimodalLoader {
         mut paged_attn_config: Option<PagedAttentionConfig>,
     ) -> Result<Arc<Mutex<dyn Pipeline + Send + Sync>>> {
         let _progress_guard = ProgressScopeGuard::new(silent);
-        let config = std::fs::read_to_string(paths.get_config_filename())?;
+        let raw_config = std::fs::read_to_string(paths.get_config_filename())?;
+        let config = clamp_runtime_max_seq_len(&raw_config, self.config.max_seq_len)?;
 
         if !self.inner.supports_paged_attention(&config) {
             paged_attn_config = None;
@@ -333,9 +405,8 @@ impl Loader for MultimodalLoader {
             mapper = DeviceMapSetting::DummyNccl {
                 nm_device: available_devices[0].clone(),
             };
-        } else if let DeviceMapSetting::Auto(mut params) = mapper.clone() {
-            // We can promote to multimodal params if we get text params
-            params = params.maybe_promote_to_multimodal();
+        } else if let DeviceMapSetting::Auto(params) = mapper.clone() {
+            let params = clamp_runtime_auto_device_map_params(params, self.config.max_seq_len);
             max_kv_tokens = Some(params.max_seq_len() * params.max_batch_size());
 
             // Initial dtype
