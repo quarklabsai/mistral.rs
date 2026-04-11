@@ -140,28 +140,26 @@ impl Qwen2VLModel {
                 let mut st = 0;
                 let (mut remain_images, mut remain_videos) = (image_nums, vision_nums);
                 for _ in 0..(image_nums + vision_nums) {
-                    let ed_image = if search_tokens.contains(&self.image_token_id)
-                        && remain_images > 0
-                    {
-                        search_tokens[st..]
-                            .iter()
-                            .position(|&t| t == self.image_token_id)
-                            .unwrap()
-                            + st
-                    } else {
-                        input_ids.dim(0)? + 1
-                    };
-                    let ed_video = if search_tokens.contains(&self.video_token_id)
-                        && remain_videos > 0
-                    {
-                        search_tokens[st..]
-                            .iter()
-                            .position(|&t| t == self.video_token_id)
-                            .unwrap()
-                            + st
-                    } else {
-                        input_ids.dim(0)? + 1
-                    };
+                    let ed_image =
+                        if search_tokens.contains(&self.image_token_id) && remain_images > 0 {
+                            search_tokens[st..]
+                                .iter()
+                                .position(|&t| t == self.image_token_id)
+                                .unwrap()
+                                + st
+                        } else {
+                            input_ids.dim(0)? + 1
+                        };
+                    let ed_video =
+                        if search_tokens.contains(&self.video_token_id) && remain_videos > 0 {
+                            search_tokens[st..]
+                                .iter()
+                                .position(|&t| t == self.video_token_id)
+                                .unwrap()
+                                + st
+                        } else {
+                            input_ids.dim(0)? + 1
+                        };
                     let (ed, llm_grid_t, h, w) = if ed_image < ed_video {
                         let t = image_grid_thw.as_ref().unwrap().i((image_index, 0))?;
                         let h = image_grid_thw.as_ref().unwrap().i((image_index, 1))?;
