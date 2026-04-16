@@ -34,6 +34,21 @@ mod vision;
 pub(crate) use config::Config;
 pub(crate) use inputs_processor::Qwen2VLProcessor as PaddleOCRVLProcessor;
 
+fn flatten_batched_patch_tensor(pixel_values: Tensor) -> Result<Tensor> {
+    match pixel_values.rank() {
+        4 => Ok(pixel_values),
+        5 => {
+            let channel = pixel_values.dim(2)?;
+            let height = pixel_values.dim(3)?;
+            let width = pixel_values.dim(4)?;
+            pixel_values.reshape(((), channel, height, width))
+        }
+        rank => {
+            candle_core::bail!("Unexpected PaddleOCR-VL pixel_values rank {rank}, expected 4 or 5")
+        }
+    }
+}
+
 pub struct Qwen2VLModel {
     text: Qwen2VLTextModel,
     vision: PaddleOCRVLVisionModel,
@@ -321,10 +336,7 @@ impl Qwen2VLModel {
             let mut xs = self.text.embed_tokens(input_ids)?;
 
             if let Some(pixel_values) = pixel_values {
-                let mut pixel_values = pixel_values;
-                if pixel_values.rank() == 5 && pixel_values.dim(0)? == 1 {
-                    pixel_values = pixel_values.squeeze(0)?;
-                }
+                let pixel_values = flatten_batched_patch_tensor(pixel_values)?;
                 let grid_thw = image_grid_thw
                     .as_ref()
                     .context("pixel_values require image_grid_thw")?;
@@ -426,6 +438,7 @@ impl Qwen2VLModel {
             }
 
             if let Some(pixel_values_videos) = pixel_values_videos {
+                let pixel_values_videos = flatten_batched_patch_tensor(pixel_values_videos)?;
                 let video_embeds = self.vision.forward(
                     &pixel_values_videos,
                     video_grid_thw
@@ -653,3 +666,43 @@ impl IsqModel for Qwen2VLModel {
 }
 
 impl AnyMoeBaseModelMixin for Qwen2VLModel {}
+
+#[cfg(test)]
+mod tests {
+    use super::flatten_batched_patch_tensor;
+    use candle_core::{Device, IndexOp, Tensor};
+
+    #[test]
+    fn flattens_batched_patch_tensor_for_multi_sequence_prompts() {
+        let pixel_values = Tensor::arange(0u32, (5 * 52 * 3 * 14 * 14) as u32, &Device::Cpu)
+            .unwrap()
+            .reshape((5, 52, 3, 14, 14))
+            .unwrap();
+
+        let flattened = flatten_batched_patch_tensor(pixel_values.clone()).unwrap();
+
+        assert_eq!(flattened.dims(), &[260, 3, 14, 14]);
+        assert_eq!(
+            flattened
+                .i((52, 0, 0, 0))
+                .unwrap()
+                .to_scalar::<u32>()
+                .unwrap(),
+            pixel_values
+                .i((1, 0, 0, 0, 0))
+                .unwrap()
+                .to_scalar::<u32>()
+                .unwrap(),
+        );
+    }
+
+    #[test]
+    fn keeps_single_sequence_patch_tensor_shape() {
+        let pixel_values =
+            Tensor::zeros((52, 3, 14, 14), candle_core::DType::F32, &Device::Cpu).unwrap();
+
+        let flattened = flatten_batched_patch_tensor(pixel_values).unwrap();
+
+        assert_eq!(flattened.dims(), &[52, 3, 14, 14]);
+    }
+}
