@@ -674,20 +674,23 @@ impl InputsProcessor for Qwen2VLImageProcessor {
 impl Qwen2VLImageProcessor {
     fn smart_resize(
         &self,
-        height: usize,
-        width: usize,
+        mut height: usize,
+        mut width: usize,
         factor: usize,
         min_pixels: usize,
         max_pixels: usize,
     ) -> candle_core::Result<(usize, usize)> {
-        if height < factor || width < factor {
-            candle_core::bail!(
-                "height:{} or width:{} must be larger than factor:{}",
-                height,
-                width,
-                factor
-            );
-        } else if (height.max(width) as f64 / height.min(width) as f64) > 200.0 {
+        if height < factor {
+            width = ((width * factor) as f64 / height as f64).round() as usize;
+            height = factor;
+        }
+
+        if width < factor {
+            height = ((height * factor) as f64 / width as f64).round() as usize;
+            width = factor;
+        }
+
+        if (height.max(width) as f64 / height.min(width) as f64) > 200.0 {
             candle_core::bail!(
                 "absolute aspect ratio must be smaller than 200, got {:.2}",
                 height.max(width) as f64 / height.min(width) as f64
@@ -733,20 +736,12 @@ impl Qwen2VLImageProcessor {
             if config.do_resize.is_none() || config.do_resize.is_some_and(|x| x) {
                 let factor = config.patch_size.context("Require `patch_size`.")?
                     * config.merge_size.context("Require `merge_size`")?;
-                // Avoid upscaling pre-resized OCR crops back toward the model's very large
-                // default min_pixels budget. That defeats strip-size retries and inflates
-                // vision token counts on smaller GPUs.
-                let min_pixels = factor * factor;
-                let max_pixels = config
-                    .max_pixels
-                    .context("Require `max_pixels`")?
-                    .min(height as usize * width as usize);
                 let (resized_height, resized_width) = self.smart_resize(
                     height as usize,
                     width as usize,
                     factor,
-                    min_pixels,
-                    max_pixels,
+                    config.min_pixels.context("Require `min_pixels`")?,
+                    config.max_pixels.context("Require `max_pixels`")?,
                 )?;
                 height = resized_height as u32;
                 width = resized_width as u32;

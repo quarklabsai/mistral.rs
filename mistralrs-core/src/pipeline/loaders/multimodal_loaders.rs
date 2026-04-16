@@ -2203,7 +2203,31 @@ impl MultimodalPromptPrefixer for Qwen2VLPrefixer {
 
 pub struct PaddleOCRVLPrefixer;
 
-impl MultimodalPromptPrefixer for PaddleOCRVLPrefixer {}
+impl MultimodalPromptPrefixer for PaddleOCRVLPrefixer {
+    fn prefix_image(&self, _image_indexes: Vec<usize>, prompt: &str) -> String {
+        // PaddleOCR-VL's chat template already expands image content into
+        // `<|IMAGE_START|><|IMAGE_PLACEHOLDER|><|IMAGE_END|>` spans. Prefixing
+        // them again duplicates placeholders and desynchronizes image_grid_thw
+        // from the rendered prompt.
+        prompt.to_string()
+    }
+}
+
+#[cfg(test)]
+mod paddleocr_vl_prefixer_tests {
+    use super::{MultimodalPromptPrefixer, PaddleOCRVLPrefixer, PaddleOCRVLProcessor};
+
+    #[test]
+    fn paddleocr_vl_prefixer_defers_to_chat_template_placeholders() {
+        let prefixer = PaddleOCRVLPrefixer;
+        let prompt = prefixer.prefix_image(vec![0, 1], "Spotting:");
+
+        assert_eq!(prompt, "Spotting:");
+        assert_eq!(PaddleOCRVLProcessor::VISION_START, "<|IMAGE_START|>");
+        assert_eq!(PaddleOCRVLProcessor::IMAGE_PAD, "<|IMAGE_PLACEHOLDER|>");
+        assert_eq!(PaddleOCRVLProcessor::VISION_END, "<|IMAGE_END|>");
+    }
+}
 
 impl MultimodalModelLoader for PaddleOCRVLLoader {
     fn load(
